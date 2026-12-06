@@ -55,6 +55,40 @@ def read_fonts(codepage_dict, font_families):
         for _height, _font_file in iteritems(font_files)
         if _font_file
     }
+    # Graphics modes use 8- or 14-pixel text cells. The bundled 8- and
+    # 14-pixel fonts are SBCS-only, while the 16-pixel Unifont contains CJK
+    # glyphs. Reduce the 16x16 CJK glyphs vertically for those modes.
+    if codepage_dict and any(len(_cp) == 2 for _cp in codepage_dict):
+        # Use the same font-family priority as the 8- and 14-pixel fonts:
+        # the last --font family wins, and default is the fallback. This is
+        # important for CJK because many custom families provide their CJK
+        # glyphs only in the 16-pixel file.
+        full_font_files = font_files.get(16, [])
+        if full_font_files and any(_height in uc_fonts for _height in (8, 14)):
+            full_glyphs = load_hex(full_font_files, 16, unicode_needed)
+            for _char, _glyph in iteritems(full_glyphs):
+                # Unifont 16x16 glyphs are 32 bytes: two bytes per row.
+                if len(_glyph) != 32 or ord(_char[0]) <= 0xFF:
+                    continue
+                for _height in (8, 14):
+                    if _height not in uc_fonts:
+                        continue
+                    # Preserve an explicitly supplied CJK glyph in the
+                    # selected 8/14-pixel font. Missing glyphs are represented
+                    # by all-zero masks by load_hex(), so those can be filled
+                    # from the selected family's 16-pixel CJK glyph.
+                    if any(uc_fonts[_height].get(_char, b'')):
+                        continue
+                    _reduced = bytearray(2 * _height)
+                    for _y in range(_height):
+                        # OR the source rows covered by this destination row.
+                        # This avoids dropping thin strokes when shrinking.
+                        _src_start = (_y * 16) // _height
+                        _src_end = ((_y + 1) * 16 + _height - 1) // _height
+                        for _src_y in range(_src_start, min(_src_end, 16)):
+                            _reduced[2*_y] |= _glyph[2*_src_y]
+                            _reduced[2*_y+1] |= _glyph[2*_src_y+1]
+                    uc_fonts[_height][_char] = bytes(_reduced)
     return uc_fonts
 
 

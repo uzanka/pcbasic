@@ -224,7 +224,9 @@ class Display(object):
                 self.mode.pixel_height, self.mode.pixel_width,
                 self.mode.height, self.mode.width,
                 self.colourmap, self.attr, font, self._codepage,
-                do_fullwidth=(self.mode.is_text_mode and self.mode.font_height >= 14),
+                # DBCS characters must also be enabled in graphics modes
+                # (notably SCREEN 8, which has an 8-pixel text cell).
+                do_fullwidth=(self._codepage.dbcs and self.mode.font_height >= 8),
             )
             for _pagenum in range(self.mode.num_pages)
         ]

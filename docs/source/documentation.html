@@ -1261,7 +1261,13 @@
                 easy to define custom fonts in this format: it can be edited in a regular text editor.
                 See the UniFont project for an authoring tool. You can add custom fonts to PC-BASIC by
                 installing them into the <code>font/</code> subdirectory of PC-BASIC's installation
-                directory.
+                directory. For Japanese, Chinese or Korean support in graphics modes, include a
+                <code>name_16.hex</code> file with 16x16 Unicode glyphs in the same font family.
+                PC-BASIC uses those glyphs as a fallback for missing CJK glyphs in the 8- and
+                14-pixel fonts, reducing them to the active graphics-mode cell height. Explicit
+                glyphs supplied in <code>name_08.hex</code> or <code>name_14.hex</code> take priority.
+                The usual <code>default</code> family remains the fallback for characters missing
+                from the selected family.
             </p>
             <p>
                 By default, the following fonts
