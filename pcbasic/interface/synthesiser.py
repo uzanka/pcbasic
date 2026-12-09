@@ -6,6 +6,7 @@ Tone and noise sample generator
 This file is released under the GNU GPL version 3 or later.
 """
 
+import logging
 from math import ceil
 
 from ..compat import xrange
@@ -158,3 +159,43 @@ def get_signal_sources():
         else SignalSource(FEEDBACK_TONE, INIT_TONE)
         for _voice in VOICES
     ]
+
+
+def get_fm_sequencer():
+    """Return an FM (YM2413) sequencer, or None if it can not be created."""
+    try:
+        from . import opll
+        return opll.FMSequencer(SAMPLE_RATE)
+    except ImportError:
+        logging.warning('Module `numpy` not found: FM sound (MSX-MUSIC) is disabled.')
+        return None
+
+
+def mix_s16(samples, fm_samples, length):
+    """
+    Mix the 8-bit voices and the 16-bit FM stream into `length` signed 16-bit little-endian samples.
+    `samples` is a list of bytearrays with signed 8-bit samples; `fm_samples` a bytearray with
+    signed 16-bit samples. Returns (mixed bytes, remaining voice buffers, remaining fm buffer).
+    """
+    voices = [
+        _samp.ljust(length, b'\0') if len(_samp) < length else _samp[:length]
+        for _samp in samples
+    ]
+    # mix the 8-bit voices
+    mixed = bytearray(sum(_b) & 0xff for _b in zip(*voices))
+    # convert from S8 to S16 (little-endian): interlace with leading zeros to multiply by 256
+    mixed_16 = bytearray(2 * length)
+    mixed_16[1::2] = mixed
+    if fm_samples:
+        import numpy as np
+        fm = bytes(fm_samples[:2 * length]).ljust(2 * length, b'\0')
+        total = (
+            np.frombuffer(bytes(mixed_16), dtype='<i2').astype(np.int32)
+            + np.frombuffer(fm, dtype='<i2')
+        )
+        mixed_16 = bytearray(np.clip(total, -32768, 32767).astype('<i2').tobytes())
+    return (
+        bytes(mixed_16),
+        [_samp[length:] for _samp in samples],
+        fm_samples[2 * length:],
+    )

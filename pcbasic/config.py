@@ -337,6 +337,7 @@ ARGUMENTS = {
     u'wait': {u'type': u'bool', u'default': False,},
     u'current-device': {u'type': u'string', u'default': ''},
     u'extension': {u'type': u'string', u'list': u'*', u'default': []},
+    u'msx-music': {u'type': u'bool', u'default': False,},
     u'options': {u'type': u'string', u'default': ''},
     # depecated argument, use text-encoding instead
     u'utf8': {u'type': u'bool', u'default': False,},
@@ -587,6 +588,8 @@ class Settings(object):
             'reserved_memory': self.get('reserved-memory'),
             'peek_values': peek_values,
             'extension': self.get('extension'),
+            # MSX-BASIC PLAY and CALL MUSIC (MSX-MUSIC FM + PSG)
+            'msx_music': self.get('msx-music'),
             # ignore key buffer in console-based interfaces, to allow pasting text in console
             'check_keybuffer_full': self.get('interface') not in ('cli', 'text', 'ansi', 'curses'),
         })

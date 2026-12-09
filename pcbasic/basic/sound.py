@@ -15,6 +15,7 @@ from .base import signals
 from .base import tokens as tk
 from .base.tokens import DIGITS
 from . import mlparser
+from . import msxmusic
 from . import values
 
 
@@ -50,7 +51,7 @@ TICK_LENGTH = 0x1234DC / 65536.
 class Sound(object):
     """Sound queue manipulations."""
 
-    def __init__(self, queues, values, memory, syntax):
+    def __init__(self, queues, values, memory, syntax, msx_music=False):
         """Initialise sound queue."""
         # for wait() and queues
         self._queues = queues
@@ -70,8 +71,23 @@ class Sound(object):
         self._voice_queue = [TimedQueue(), TimedQueue(), TimedQueue(), TimedQueue()]
         self._foreground = True
         self._synch = False
+        # MSX-BASIC style PLAY with MSX-MUSIC (FM) and PSG
+        self._msx = msxmusic.MSXPlayer(self) if msx_music else None
         # initialise PLAY state
         self.reset_play()
+
+    @property
+    def msx_music(self):
+        """MSX-BASIC PLAY and CALL MUSIC are enabled."""
+        return self._msx is not None
+
+    def voice_busy(self, voice):
+        """A tone or gap is queued on the voice."""
+        return len(self._voice_queue[voice]) > 0
+
+    def call_music_(self, args):
+        """CALL MUSIC: initialise MSX-MUSIC."""
+        self._msx.call_music(args)
 
     @property
     def multivoice(self):
@@ -88,6 +104,9 @@ class Sound(object):
 
     def beep(self):
         """Produce an alert sound."""
+        if self._msx:
+            # BEEP resets the MML state of MSX-BASIC
+            self._msx.reset_state()
         self.emit_tone(800, 0.25, fill=1, loop=False, voice=0, volume=15)
         # at most 16 notes in the sound queue with gaps, or 32 without gaps
         self._wait_background()
@@ -216,6 +235,8 @@ class Sound(object):
         """Terminate all sounds immediately."""
         for q in self._voice_queue:
             q.clear()
+        if self._msx:
+            self._msx.stop()
         self._queues.audio.put(signals.Event(signals.AUDIO_STOP))
 
     def persist(self, flag):
@@ -230,12 +251,16 @@ class Sound(object):
                 item.params = list(item.params)
                 item.params[2] = duration
                 self._queues.audio.put(item)
+        if self._msx:
+            self._msx.rebuild()
 
     def play_fn_(self, args):
         """PLAY function: get length of music queue."""
         voice = values.to_int(next(args))
         list(args)
         error.range_check(0, 255, voice)
+        if self._msx:
+            return self._values.new_integer().from_int(self._msx.play_fn(voice))
         if not(self._multivoice and voice in (1, 2)):
             voice = 0
         return self._values.new_integer().from_int(self._voice_queue[voice].tones_waiting())
@@ -265,9 +290,14 @@ class Sound(object):
         self._foreground = True
         # reset all PLAY state
         self._state = [PlayState(), PlayState(), PlayState()]
+        if self._msx:
+            self._msx.reset_state()
 
     def play_(self,  args):
         """Parse a list of Music Macro Language strings (PLAY statement)."""
+        if self._msx:
+            self._msx.play(args)
+            return
         # retrieve Music Macro Language string
         mml_list = [values.to_string_or_none(arg) for arg, _ in zip(args, range(3))]
         list(args)

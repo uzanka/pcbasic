@@ -22,7 +22,7 @@ from . import userfunctions
 class Parser(object):
     """BASIC statement parser."""
 
-    def __init__(self, values, memory, syntax):
+    def __init__(self, values, memory, syntax, msx_music=False):
         """Initialise statement context."""
         # re-execute current statement after Break
         self.redo_on_break = False
@@ -31,6 +31,8 @@ class Parser(object):
         self.user_functions = self.expression_parser.user_functions
         # syntax: advanced, pcjr, tandy
         self._syntax = syntax
+        # MSX-BASIC style PLAY and CALL MUSIC
+        self._msx_music = msx_music
         # initialise syntax parser tables
         self._init_syntax()
 
@@ -312,8 +314,8 @@ class Parser(object):
             tk.DEFINT: session.memory.defint_,
             tk.DEFSNG: session.memory.defsng_,
             tk.DEFDBL: session.memory.defdbl_,
-            tk.CALL: session.all_memory.call_,
-            tk.CALLS: session.all_memory.call_,
+            tk.CALL: session.call_,
+            tk.CALLS: session.call_,
             tk.WRITE: session.files.write_,
             tk.OPTION: session.memory.arrays.option_base_,
             tk.RANDOMIZE: session.randomize_,
@@ -642,7 +644,25 @@ class Parser(object):
 
     def _parse_play(self, ins):
         """Parse PLAY (music) syntax."""
-        if self._syntax in ('pcjr', 'tandy'):
+        if self._msx_music:
+            # MSX-BASIC: PLAY [#device,] [mml1] [, mml2 ...] with up to 13 strings
+            if ins.skip_blank_read_if((b'#',)):
+                yield self.parse_expression(ins)
+                if not ins.skip_blank_read_if((b',',)):
+                    ins.require_end(err=error.IFC)
+                    return
+            else:
+                yield None
+            count = 0
+            while True:
+                yield self.parse_expression(ins, allow_empty=True)
+                count += 1
+                if not ins.skip_blank_read_if((b',',)):
+                    break
+                if count >= 13:
+                    raise error.BASICError(error.STX)
+            ins.require_end(err=error.IFC)
+        elif self._syntax in ('pcjr', 'tandy'):
             for _ in range(3):
                 last = self.parse_expression(ins, allow_empty=True)
                 yield last
@@ -696,7 +716,18 @@ class Parser(object):
 
     def _parse_call(self, ins):
         """Parse CALL and CALLS syntax."""
-        yield self.parse_name(ins)
+        name = self.parse_name(ins)
+        yield name
+        if self._msx_music and name == b'MUSIC':
+            # MSX-MUSIC BASIC: CALL MUSIC [(mode, 0, n1, ..., n9)] takes expressions
+            if ins.skip_blank_read_if((b'(',)):
+                while True:
+                    yield self.parse_expression(ins, allow_empty=True)
+                    if not ins.skip_blank_read_if((b',',)):
+                        break
+                ins.require_read((b')',))
+            ins.require_end()
+            return
         if ins.skip_blank_read_if((b'(',)):
             while True:
                 yield self._parse_variable(ins)

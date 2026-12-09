@@ -10,6 +10,7 @@ import os
 import sys
 import math
 import logging
+import itertools
 from functools import partial
 from contextlib import contextmanager
 
@@ -62,7 +63,7 @@ class Implementation(object):
             peek_values=None, allow_code_poke=False, rebuild_offsets=True,
             max_memory=65534, reserved_memory=3429, video_memory=262144,
             serial_buffer_size=128, max_reclen=128, max_files=3,
-            extension=()
+            extension=(), msx_music=False
         ):
         """Initialise the interpreter session."""
         ######################################################################
@@ -116,7 +117,7 @@ class Implementation(object):
         self.io_streams.add_pipes(input=input_streams)
         self.io_streams.add_pipes(output=output_streams)
         # initialise sound queue
-        self.sound = sound.Sound(self.queues, self.values, self.memory, syntax)
+        self.sound = sound.Sound(self.queues, self.values, self.memory, syntax, msx_music)
         # initialise video
         self.display = display.Display(
             self.queues, self.values, self.queues,
@@ -195,7 +196,7 @@ class Implementation(object):
         # interpreter
         ######################################################################
         # initialise the parser
-        self.parser = parser.Parser(self.values, self.memory, syntax)
+        self.parser = parser.Parser(self.values, self.memory, syntax, msx_music)
         # initialise the interpreter
         self.interpreter = interpreter.Interpreter(
             self.queues, self.console, self.display.cursor, self.files, self.sound,
@@ -507,6 +508,16 @@ class Implementation(object):
         self.randomiser.clear()
         # reset stacks & pointers
         self.interpreter.clear()
+
+    def call_(self, args):
+        """CALL or CALLS: machine language call, or CALL MUSIC in MSX-BASIC mode."""
+        if self.sound.msx_music:
+            name = next(args)
+            if name == b'MUSIC':
+                self.sound.call_music_(args)
+                return
+            args = itertools.chain((name,), args)
+        self.all_memory.call_(args)
 
     def shell_(self, args):
         """SHELL: open OS shell and optionally execute command."""

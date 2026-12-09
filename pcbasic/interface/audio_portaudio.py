@@ -24,6 +24,8 @@ from . import synthesiser
 # approximate generator chunk length
 # one wavelength at 37 Hz is 1192 samples at 44100 Hz
 _CHUNK_LENGTH = 1192 * 4
+# length of FM chunks in samples
+_FM_CHUNK_LENGTH = 2048
 # buffer size in sample frames
 _BUFSIZE = 1024
 
@@ -71,6 +73,9 @@ class AudioPortAudio(AudioPlugin):
         self._generators = [deque() for _ in synthesiser.VOICES]
         # buffer of samples; drained by callback, replenished by _play_sound
         self._samples = [bytearray() for _ in synthesiser.VOICES]
+        # FM sound (MSX-MUSIC): sequencer and buffer of signed 16-bit samples
+        self._fm = synthesiser.get_fm_sequencer()
+        self._fm_samples = bytearray()
         self._device = None
         self._stream = None
         self._alsa_muffle = None
@@ -83,7 +88,7 @@ class AudioPortAudio(AudioPlugin):
         self._alsa_muffle.__enter__()
         self._device = pyaudio.PyAudio()
         self._stream = self._device.open(
-            format=pyaudio.paInt8, channels=1, rate=synthesiser.SAMPLE_RATE, output=True,
+            format=pyaudio.paInt16, channels=1, rate=synthesiser.SAMPLE_RATE, output=True,
             frames_per_buffer=_BUFSIZE, stream_callback=self._get_next_chunk
         )
         self._stream.start_stream()
@@ -118,9 +123,14 @@ class AudioPortAudio(AudioPlugin):
         for gen in self._generators:
             gen.clear()
         self._samples = [bytearray() for _ in synthesiser.VOICES]
+        if self._fm is not None:
+            self._fm.clear()
+        self._fm_samples = bytearray()
 
     def _work(self):
         """Replenish sample buffer."""
+        if self._fm is not None and self._fm.busy and len(self._fm_samples) < 4 * self._min_samples_buffer:
+            self._fm_samples = bytearray().join((self._fm_samples, self._fm.build_chunk(_FM_CHUNK_LENGTH)))
         for voice in synthesiser.VOICES:
             if len(self._samples[voice]) > self._min_samples_buffer:
                 # nothing to do
@@ -146,13 +156,9 @@ class AudioPortAudio(AudioPlugin):
 
     def _get_next_chunk(self, in_data, length, time_info, status):
         """Callback function to generate the next chunk to be played."""
-        # this assumes 8-bit samples
-        # if samples have run out, add silence
-        samples = (
-            _samp.ljust(length, b'\0') if len(_samp) < length else _samp[:length]
-            for _samp in self._samples
+        # 8-bit voices and 16-bit FM are mixed to signed 16-bit samples;
+        # if samples have run out, silence is added
+        mixed_16, self._samples, self._fm_samples = synthesiser.mix_s16(
+            self._samples, self._fm_samples, length
         )
-        # mix the samples
-        mixed = bytearray(sum(_b) & 0xff for _b in zip(*samples))
-        self._samples = [_samp[length:] for _samp in self._samples]
-        return bytes(mixed), pyaudio.paContinue
+        return mixed_16, pyaudio.paContinue

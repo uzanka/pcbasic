@@ -50,6 +50,8 @@ def _import_sdl2():
 # approximate generator chunk length
 # one wavelength at 37 Hz is 1192 samples at 44100 Hz
 _CHUNK_LENGTH = 1192 * 4
+# length of FM chunks in samples
+_FM_CHUNK_LENGTH = 2048
 # length of chunks to be consumed by callback
 _CALLBACK_CHUNK_LENGTH = 2048
 # number of samples below which to replenish the buffer
@@ -77,6 +79,9 @@ class AudioSDL2(AudioPlugin):
         # buffer of samples; drained by callback, replenished by _play_sound
         self._samples = [bytearray() for _ in synthesiser.VOICES]
         self._next_tone = [None for _ in synthesiser.VOICES]
+        # FM sound (MSX-MUSIC): sequencer and buffer of signed 16-bit samples
+        self._fm = synthesiser.get_fm_sequencer()
+        self._fm_samples = bytearray()
         self._device = None
         self._audiospec = None
         self._quiet_ticks = 0
@@ -119,13 +124,17 @@ class AudioSDL2(AudioPlugin):
         self._next_tone = [None for _ in synthesiser.VOICES]
         for gen in self._generators:
             gen.clear()
+        if self._fm is not None:
+            self._fm.clear()
         sdl2.SDL_LockAudioDevice(self._device)
         self._samples = [bytearray() for _ in synthesiser.VOICES]
+        self._fm_samples = bytearray()
         sdl2.SDL_UnlockAudioDevice(self._device)
 
     def _work(self):
         """Replenish sample buffer."""
-        if not any(self._generators) and not any(self._next_tone):
+        fm_busy = self._fm is not None and (self._fm.busy or len(self._fm_samples) > 0)
+        if not any(self._generators) and not any(self._next_tone) and not fm_busy:
             if self._quiet_ticks >= _QUIET_QUIT:
                 sdl2.SDL_PauseAudioDevice(self._device, 1)
             self._quiet_ticks += 1
@@ -133,6 +142,11 @@ class AudioSDL2(AudioPlugin):
         else:
             self._quiet_ticks = 0
             sdl2.SDL_PauseAudioDevice(self._device, 0)
+        if self._fm is not None and self._fm.busy and len(self._fm_samples) < 2 * _MIN_SAMPLES_BUFFER:
+            chunk = self._fm.build_chunk(_FM_CHUNK_LENGTH)
+            sdl2.SDL_LockAudioDevice(self._device)
+            self._fm_samples = bytearray().join((self._fm_samples, chunk))
+            sdl2.SDL_UnlockAudioDevice(self._device)
         for voice in synthesiser.VOICES:
             if len(self._samples[voice]) > _MIN_SAMPLES_BUFFER:
                 # nothing to do
@@ -160,20 +174,11 @@ class AudioSDL2(AudioPlugin):
 
     def _get_next_chunk(self, notused, stream, length_bytes):
         """Callback function to generate the next chunk to be played."""
-        # this assumes 8-bit samples
         length = length_bytes // 2
-        # if samples have run out, add silence
-        samples = (
-            _samp.ljust(length, b'\0') if len(_samp) < length else _samp[:length]
-            for _samp in self._samples
+        # if samples have run out, silence is added; 8-bit voices and 16-bit FM are mixed to S16
+        mixed_16, self._samples, self._fm_samples = synthesiser.mix_s16(
+            self._samples, self._fm_samples, length
         )
-        # mix the samples
-        mixed = bytearray(sum(_b) & 0xff for _b in zip(*samples))
-        # convert from S8 to S16 (little-endian)
-        # interlace with leading zeros to multiply by 256
-        mixed_16 = bytearray(length_bytes)
-        mixed_16[1::2] = mixed
-        self._samples = [_samp[length:] for _samp in self._samples]
         ctypes.memmove(
-            stream, (ctypes.c_char * length_bytes).from_buffer(mixed_16), length_bytes
+            stream, (ctypes.c_char * length_bytes).from_buffer_copy(mixed_16), length_bytes
         )

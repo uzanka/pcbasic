@@ -13,6 +13,9 @@ from ..basic.base import signals
 class AudioPlugin(object):
     """Base class for audio interface plugins."""
 
+    # FM sound (YM2413 / MSX-MUSIC) sequencer; set by plugins that support it
+    _fm = None
+
     def __init__(self, audio_queue, **kwargs):
         """Setup the audio interface and start the event handling thread."""
         # sound generators for sounds not played yet
@@ -26,7 +29,10 @@ class AudioPlugin(object):
     @property
     def busy(self):
         """Something is playing."""
-        return self._next_tone != [None, None, None, None]
+        return (
+            self._next_tone != [None, None, None, None]
+            or (self._fm is not None and self._fm.busy)
+        )
 
     def cycle(self):
         """Audio event cycle."""
@@ -56,6 +62,8 @@ class AudioPlugin(object):
                 self.tone(*signal.params)
             elif signal.event_type == signals.AUDIO_NOISE:
                 self.noise(*signal.params)
+            elif signal.event_type == signals.AUDIO_FM:
+                self.fm(*signal.params)
 
     # plugin overrides
 
@@ -82,3 +90,8 @@ class AudioPlugin(object):
 
     def noise(self, source, frequency, duration, loop, volume):
         """Enqueue a noise."""
+
+    def fm(self, items):
+        """Enqueue FM register writes: a sequence of (channel, ((register, value), ...), duration)."""
+        if self._fm is not None:
+            self._fm.put_batch(items)

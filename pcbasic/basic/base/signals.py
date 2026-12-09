@@ -31,6 +31,8 @@ QUIT = 'quit'
 AUDIO_TONE = 'tone'
 # play noise
 AUDIO_NOISE = 'noise'
+# FM (YM2413) register writes: params are a tuple of (channel, ((register, value), ...), duration)
+AUDIO_FM = 'fm'
 # stop sound
 AUDIO_STOP = 'hush'
 # keep sound engine alive even if quiet
